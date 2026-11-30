@@ -40,6 +40,8 @@ strategy = "auto"
 
 def next_version(path) -> str:
     """Return the next unused 'version_N' name for folders inside `path`."""
+    if not os.path.exists(path):
+        return "version_0"
     pattern = re.compile(r"^version_(\d+)$")
     used = [
         int(m.group(1))
