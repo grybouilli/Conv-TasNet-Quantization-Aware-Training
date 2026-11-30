@@ -114,9 +114,6 @@ def train(conf: Conf, resume_from: None | str = None):
 
     exp_dir = conf.exp_dir
     os.makedirs(exp_dir, exist_ok=True)
-    conf_path = os.path.join(exp_dir, "conf.yml")
-    with open(conf_path, "w") as outfile:
-        yaml.safe_dump(conf_data, outfile)
 
     # Define callbacks
     callbacks = []
@@ -126,6 +123,11 @@ def train(conf: Conf, resume_from: None | str = None):
     checkpoint = ModelCheckpoint(
         checkpoint_dir, monitor="val_loss", mode="min", save_top_k=5, verbose=True
     )
+    conf_path = os.path.join(exp_dir, "lightning_logs", version_dir, "conf.yml")
+    os.makedirs(os.path.dirname(conf_path), exist_ok=True)
+    with open(conf_path, "w") as outfile:
+        yaml.safe_dump(conf_data, outfile)
+
     callbacks.append(checkpoint)
     if conf.training.early_stop:
         callbacks.append(
@@ -148,15 +150,13 @@ def train(conf: Conf, resume_from: None | str = None):
         # log_every_n_steps=2,
     )
     trainer_exp_path = trainer.log_dir
-    conf_path = os.path.join(trainer_exp_path, "conf.yml")
     trainer.fit(
         module,
         train_dataloaders=train_loader,
         val_dataloaders=val_loader,
         ckpt_path=resume_from,
     )
-    with open(conf_path, "w") as outfile:
-        yaml.safe_dump(conf_data, outfile)
+
     export_path = os.path.join(trainer_exp_path, "compiled_model.pth")
     torch.save(module.model.state_dict(), export_path)
     print(f"Compiled model saved to {export_path}")
