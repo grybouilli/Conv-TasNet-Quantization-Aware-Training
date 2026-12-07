@@ -1,6 +1,12 @@
 from dataclasses import dataclass
 
 from model.norm import NormType
+from enum import Enum
+
+
+class PaddingType(Enum):
+    baseline = "baseline"
+    streaming = "streaming"
 
 
 @dataclass
@@ -32,7 +38,8 @@ class TrainingConf:
     with_l1: None | bool = None
     sisdr_weight: float | None = None
     l1_weight: float | None = None
-    baseline : bool = False
+    baseline: bool = False
+    padding: str = "baseline"
 
 
 @dataclass

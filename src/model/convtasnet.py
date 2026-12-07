@@ -7,7 +7,7 @@ import yaml
 
 from model.norm import GlobalLayerNorm, NormType, cLN, cLN_EMA, ChannelRMSNorm
 from utils.conf import Conf
-
+from utils.conf import PaddingType
 """
 We have T segments (k in [1, T])
 
@@ -469,6 +469,7 @@ class ConvTasNet(nn.Module):
         nb_conv_blocks_per_layer: int = 8,
         norm_type: NormType = NormType.global_layer_norm,
         baseline: bool = False,
+        padding : str = "baseline"
     ):
         super().__init__()
         self.enc_dim = enc_dim
@@ -508,7 +509,9 @@ class ConvTasNet(nn.Module):
         )
         if baseline:
             print("Using paper architecture")
+        print("Input padding type: {padding}")
         self._baseline_mode = baseline
+        self._padding_mode = padding
 
     @property
     def receptive_field(self) -> int:
@@ -541,7 +544,7 @@ class ConvTasNet(nn.Module):
         # Input: [Batch, L] or [Batch, 1, L]
         n = input.size(-1)
         # First we pad
-        if self._baseline_mode:
+        if self._padding_mode == PaddingType.baseline:
             padded_input, rest = self.pad_signal_baseline(input)
         else:
             padded_input, _ = self.pad_signal(input)
@@ -566,12 +569,12 @@ class ConvTasNet(nn.Module):
         dec_output = self.decoder(masked_output)
         # dec_output shape: [Batch * n_src, 1, L]
 
-        if self._baseline_mode:
+        if self._padding_mode == PaddingType.baseline:
             output = dec_output[:, :, self.stride : -(rest + self.stride)]
         else:
             P = self.encoder_kernel_size - self.stride
             output = dec_output[:, :, P : P + n]
-            
+
         # output shape: [Batch, n_src, L]
         return output.contiguous().view(batch_size, n_src, -1)   # [Batch, n_src, L]
 
