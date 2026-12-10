@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from model.norm import cLN, NormType, cLN_EMA
+from model.norm import cLN, NormType, cLN_EMA, ChannelRMSNorm
 from model.convtasnet import ConvTasNet
 from model.streamable_convtasnet import (
     StreamableConvTasNet,
@@ -189,7 +189,7 @@ print_model_info(
 )
 
 norm_type = None
-if isinstance(model.tcn.layer_norm, nn.BatchNorm1d):
+if isinstance(model.tcn.layer_norm, nn.BatchNorm1d) or isinstance(model.tcn.layer_norm, ChannelRMSNorm):
     streamable = StreamableConvTasNet(model)
     norm_type = NormType.batch_norm
 elif isinstance(model.tcn.layer_norm, cLN):
@@ -203,7 +203,7 @@ else:
 streamable.eval()
 
 if norm_type == NormType.batch_norm:
-    print("Streeaming with BN")
+    print("Streeaming with BN or RMS")
     audio_state, tcn_states, tail_states = streamable.init_states()
     print_model_info(
         streamable,

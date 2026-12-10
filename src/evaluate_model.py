@@ -108,8 +108,7 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default=None,
         help=(
-            "Number of random batches to export as audio, in addition to the "
-            "first batch (default: %(default)s)."
+            "Path to ckpt to load from"
         ),
     )
 
@@ -126,9 +125,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--eval_path",
         type=str,
-        default="evaluation.yaml",
-        help=("Yaml path to save eval metrics values"),
+        default=None,
+        help=("Path to save eval metrics values"),
     )
+    
+    parser.add_argument(
+            "--eval_yml",
+            type=str,
+            default="evaluation.yaml",
+            help=("Yaml file name to save eval metrics values"),
+        )
 
     args = parser.parse_args()
 
@@ -266,8 +272,8 @@ def evaluate(
     return results, audios
 
 
-def export_audios(audios: dict, config_name: str, conf: Conf) -> None:
-    eval_dir = os.path.join(conf.exp_dir, "evaluations")
+def export_audios(audios: dict, config_name: str, conf: Conf, path_to_eval: str | Path) -> None:
+    eval_dir = path_to_eval
     os.makedirs(eval_dir, exist_ok=True)
     sample_rate = conf.data.sample_rate
 
@@ -323,6 +329,7 @@ def main() -> None:
 
     # The first config is used to build the (shared) test data loader.
     data_conf = load_conf(args.conf_paths[0])
+    print(f"Baseline: {data_conf.training.baseline} {type(data_conf.training.baseline)}")
     test_set = get_test_data_loaders(
         conf=data_conf, evaluation_batch_size=args.batch_size, shuffle=False,
     )
@@ -336,7 +343,9 @@ def main() -> None:
     )
     export_batches_index.add(0)
     print(f"Exporting batches with indices: {sorted(export_batches_index)}")
-
+    eval_path = os.path.join(conf.exp_dir if args.eval_path is None else args.eval_path, "evaluations")
+    os.makedirs(eval_path, exist_ok=True)
+    
     for conf_path, config_name in zip(args.conf_paths, args.quantization_configs):
         print(f"Evaluating configuration: {config_name} ({conf_path})")
 
@@ -349,7 +358,6 @@ def main() -> None:
                 conf=conf, eval=True, compile=True, config_name=config_name
             )
 
-        os.makedirs(os.path.join(conf.exp_dir, "evaluations"), exist_ok=True)
 
         model = model.to(device)
 
@@ -361,9 +369,9 @@ def main() -> None:
             export_batches_index=export_batches_index,
         )
 
-        export_audios(audios, config_name, conf)
+        export_audios(audios, config_name, conf, eval_path)
 
-        path = os.path.join(conf.exp_dir, os.path.basename(args.eval_path))
+        path = os.path.join(eval_path, os.path.basename(args.eval_yml))
         with open(path, "w") as f:
             yaml.dump(results, f)
 
