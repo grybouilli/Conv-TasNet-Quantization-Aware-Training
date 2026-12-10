@@ -5,7 +5,14 @@ import torch.nn as nn
 import torch.nn.functional as F
 import yaml
 
-from model.norm import GlobalLayerNorm, NormType, fold_conv_bn, cLN, cLN_EMA
+from model.norm import (
+    GlobalLayerNorm,
+    NormType,
+    fold_conv_bn,
+    cLN,
+    cLN_EMA,
+    ChannelRMSNorm,
+)
 from model.convtasnet import ConvTasNet, ConvolutionalBlock1D, TCN
 from utils.conf import PaddingType
 
@@ -254,7 +261,7 @@ class StreamingConvBlock1D(nn.Module):
             raise ValueError("Call model.eval() first: BN must use running stats.")
         if not (
             isinstance(src.normalization1, nn.BatchNorm1d)
-            or isinstance(src.normalization1, nn.RMSNorm)
+            or isinstance(src.normalization1, ChannelRMSNorm)
         ):
             raise ValueError(
                 "Only per-frame norms (BatchNorm1d and RMS) are streamable here."

@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from model.norm import NormType, cLN, cLN_EMA
+from model.norm import NormType, cLN, cLN_EMA, ChannelRMSNorm
 from model.convtasnet import ConvTasNet
 from model.streamable_convtasnet import StreamableConvTasNet, StreamableConvTasNetcLN, StreamingEMAcLN
 from argparse import ArgumentParser, BooleanOptionalAction
@@ -30,7 +30,7 @@ model.eval()
 if args.offline_pth is not None:
     torch.save(model, args.offline_pth)
 
-x_ns = torch.zeros(1, 16000)
+x_ns = torch.zeros(1, conf.data.segment * conf.data.sample_rate)
 torch.onnx.export(
     model,
     (x_ns),
@@ -42,9 +42,11 @@ torch.onnx.export(
 )
 
 norm_type = None
-if isinstance(model.tcn.layer_norm, nn.BatchNorm1d):
+if isinstance(model.tcn.layer_norm, nn.BatchNorm1d) or isinstance(
+    model.tcn.layer_norm, ChannelRMSNorm
+):
     streamable = StreamableConvTasNet(model)
-    norm_type = NormType.batch_norm
+    norm_type = NormType.batch_norm if isinstance(model.tcn.layer_norm, nn.BatchNorm1d) else NormType.rms_norm
 elif isinstance(model.tcn.layer_norm, cLN):
     streamable = StreamableConvTasNetcLN(model)
     norm_type = NormType.channel_layer_norm
@@ -58,7 +60,7 @@ streamable.eval()
 if args.stream_pth is not None:
     torch.save(streamable, args.stream_pth)
 
-if norm_type == NormType.batch_norm:
+if norm_type == NormType.batch_norm or norm_type == NormType.rms_norm:
     x, (audio_states, tcn_states, tail_states) = (
         torch.zeros(1, 128),
         streamable.init_states(),
@@ -79,7 +81,7 @@ if norm_type == NormType.channel_layer_norm:
     print(output_names)
 dummy_input = (
     (x, audio_states, tcn_states, tail_states)
-    if norm_type == NormType.batch_norm
+    if norm_type == NormType.batch_norm or norm_type == NormType.rms_norm
     else (x, audio_states, tcn_states, cln_states, tail_states)
 )
 torch.onnx.export(

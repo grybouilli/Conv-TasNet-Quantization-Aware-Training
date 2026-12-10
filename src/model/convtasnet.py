@@ -509,7 +509,7 @@ class ConvTasNet(nn.Module):
         )
         if baseline:
             print("Using paper architecture")
-        print("Input padding type: {padding}")
+        print(f"Input padding type: {padding}")
         self._baseline_mode = baseline
         self._padding_mode = padding
 
