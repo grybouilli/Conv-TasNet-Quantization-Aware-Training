@@ -22,53 +22,17 @@ from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint
 from torch.optim import Adam
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchmetrics.audio import PermutationInvariantTraining
-from torchmetrics.functional.audio import (
-    permutation_invariant_training,
-    pit_permutate,
-)
 import torch.nn.functional as F
 from model.convtasnet import ConvTasNet
 from utils.conf import Conf
 from utils.lightning_module import ConvTasNetLightningModule
-from utils.utils import construct_model, get_data_loaders, neg_sisdr
+from utils.utils import construct_model, get_data_loaders, neg_sisdr, PIT_SISDR_L1_Loss, next_version
 import re
 from pathlib import Path
 
 accelerator = "gpu"
 devices = "auto"
 strategy = "auto"
-
-def next_version(path) -> str:
-    """Return the next unused 'version_N' name for folders inside `path`."""
-    if not os.path.exists(path):
-        return "version_0"
-    pattern = re.compile(r"^version_(\d+)$")
-    used = [
-        int(m.group(1))
-        for p in Path(path).iterdir()
-        if p.is_dir() and (m := pattern.match(p.name))
-    ]
-    return f"version_{max(used) + 1 if used else 0}"
-
-class PIT_SISDR_L1_Loss(torch.nn.Module):
-    def __init__(self, sisdr_ratio=0.9, l1_ratio=0.2):
-        super().__init__()
-        self.sisdr_ratio = sisdr_ratio if sisdr_ratio is not None else 1.0
-        self.l1_ratio = l1_ratio if l1_ratio is not None else 1.0
-
-    def forward(self, est: torch.Tensor, target: torch.Tensor):
-        sisdr, l1 = self._terms(est, target)
-        return self.sisdr_ratio * sisdr + self.l1_ratio * l1
-
-    def _terms(self, est, target):
-        # choose ONE permutation (SI-SDR) and apply it to both terms
-        _, perm = permutation_invariant_training(
-            est, target, neg_sisdr, eval_func="min"
-        )
-        est_p = pit_permutate(est, perm)
-        l_sisdr = neg_sisdr(est_p.flatten(0, 1), target.flatten(0, 1)).mean()
-        l_l1 = (est_p - target).abs().mean()
-        return l_sisdr, l_l1
 
 
 def train(conf: Conf, resume_from: None | str = None):

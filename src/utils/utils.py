@@ -103,6 +103,7 @@ def get_test_data_loaders(
         sample_rate=conf.data.sample_rate,
         n_src=conf.data.n_src,
         segment=conf.data.segment,
+        return_meta=True,   # NEW
     )
 
     test_loader = DataLoader(
@@ -257,3 +258,43 @@ def rms_normalize(sig: torch.Tensor, rms_level_db: float = -20.0, eps: float = 1
     target_rms = 10 ** (rms_level_db / 20.0)
 
     return sig * (target_rms / (rms + eps))
+
+from torchmetrics.functional.audio import (
+    permutation_invariant_training,
+    pit_permutate,
+)
+
+class PIT_SISDR_L1_Loss(torch.nn.Module):
+
+    def __init__(self, sisdr_ratio=0.9, l1_ratio=0.2):
+        super().__init__()
+        self.sisdr_ratio = sisdr_ratio if sisdr_ratio is not None else 1.0
+        self.l1_ratio = l1_ratio if l1_ratio is not None else 1.0
+
+    def forward(self, est: torch.Tensor, target: torch.Tensor):
+        sisdr, l1 = self._terms(est, target)
+        return self.sisdr_ratio * sisdr + self.l1_ratio * l1
+
+    def _terms(self, est, target):
+        # choose ONE permutation (SI-SDR) and apply it to both terms
+        _, perm = permutation_invariant_training(
+            est, target, neg_sisdr, eval_func="min"
+        )
+        est_p = pit_permutate(est, perm)
+        l_sisdr = neg_sisdr(est_p.flatten(0, 1), target.flatten(0, 1)).mean()
+        l_l1 = (est_p - target).abs().mean()
+        return l_sisdr, l_l1
+
+import re
+from pathlib import Path
+def next_version(path) -> str:
+    """Return the next unused 'version_N' name for folders inside `path`."""
+    if not os.path.exists(path):
+        return "version_0"
+    pattern = re.compile(r"^version_(\d+)$")
+    used = [
+        int(m.group(1))
+        for p in Path(path).iterdir()
+        if p.is_dir() and (m := pattern.match(p.name))
+    ]
+    return f"version_{max(used) + 1 if used else 0}"

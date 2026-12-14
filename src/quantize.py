@@ -33,7 +33,13 @@ from torchmetrics.audio import PermutationInvariantTraining
 
 from utils.conf import Conf
 from utils.lightning_module import ConvTasNetLightningModule
-from utils.utils import get_data_loaders, load_trained_model, neg_sisdr
+from utils.utils import (
+    get_data_loaders,
+    load_trained_model,
+    neg_sisdr,
+    PIT_SISDR_L1_Loss,
+    next_version,
+)
 from utils.utils_quantize import quantize_model, validate_quantization_config_names
 
 accelerator = "gpu"
@@ -78,19 +84,15 @@ def train(conf: Conf, quantization_config_name: str):
     if exp_dir[-1] == "/":
         exp_dir = exp_dir[:-1]
     exp_dir = exp_dir + f"_{quantization_config_name}/"
-    conf.exp_dir = exp_dir
-    conf_data["exp_dir"] = exp_dir
     os.makedirs(exp_dir, exist_ok=True)
     print("Experiment directory:", exp_dir)
-    conf_path = os.path.join(exp_dir, "conf.yml")
-    with open(conf_path, "w") as outfile:
-        yaml.safe_dump(conf_data, outfile)
-
+    version_dir = next_version(os.path.join(exp_dir, "lightning_logs"))
+    conf_path = os.path.join(exp_dir, "lightning_logs", version_dir, "conf.yml")
+    os.makedirs(os.path.dirname(conf_path), exist_ok=True)
     # if an exported model exists, we rename it
-    export_path = os.path.join(exp_dir, "compiled_model.pth")
-    if os.path.isfile(export_path):
-        export_path_old = os.path.join(exp_dir, "compiled_model_old.pth")
-        os.rename(export_path, export_path_old)
+    export_path = os.path.join(
+        exp_dir, "lightning_logs", version_dir, "compiled_model.pth"
+    )
 
     quantized_model = quantize_model(
         model,
@@ -127,16 +129,23 @@ def train(conf: Conf, quantization_config_name: str):
     pit_scale_invariant_signal_distortion_ratio = PermutationInvariantTraining(
         neg_sisdr, eval_func="min"
     )
+    sisdr_ratio, l1_ratio = conf.training.sisdr_weight, conf.training.l1_weight
+    print(f"sisdr_ratio, l1_ratio = {sisdr_ratio}, {l1_ratio}")
+    pit_sisdr_with_l1 = PIT_SISDR_L1_Loss(sisdr_ratio, l1_ratio)
     module = ConvTasNetLightningModule(
-        model=quantized_model,
-        loss=pit_scale_invariant_signal_distortion_ratio,
+        model=model,
+        loss=(
+            pit_sisdr_with_l1
+            if conf.training.with_l1 is not None and conf.training.with_l1
+            else pit_scale_invariant_signal_distortion_ratio
+        ),
         optimizer=optimizer,
         scheduler=scheduler,
     )
 
     # Define callbacks
     callbacks = []
-    checkpoint_dir = os.path.join(exp_dir, "checkpoints/")
+    checkpoint_dir = os.path.join(exp_dir, "checkpoints/", version_dir)
     checkpoint = ModelCheckpoint(
         checkpoint_dir, monitor="val_loss", mode="min", save_top_k=5, verbose=True
     )
@@ -180,8 +189,11 @@ def train(conf: Conf, quantization_config_name: str):
             val_dataloaders=val_loader,
         )
     end = datetime.now()
+    conf.exp_dir = exp_dir
+    conf_data["exp_dir"] = exp_dir
+    with open(conf_path, "w") as outfile:
+        yaml.safe_dump(conf_data, outfile)
 
-    export_path = os.path.join(exp_dir, "compiled_model.pth")
     torch.save(module.model.state_dict(), export_path)
 
     stats_path = os.path.join(exp_dir, "stats.txt")
@@ -213,13 +225,35 @@ if __name__ == "__main__":
     with open(CONF_PATH) as f:
         conf_data = yaml.safe_load(f)
 
+    model_archi = args.config
+    resume_from = args.resume_from
     conf = Conf(conf_data)
 
     quantize_config_name = args.quantize
     validate_quantization_config_names([quantize_config_name])
     print(f"Using quantization config: {quantize_config_name}")
 
-    train(
-        conf=conf,
-        quantization_config_name=quantize_config_name,
-    )
+    # train(
+    #     conf=conf,
+    #     quantization_config_name=quantize_config_name,
+    # )
+
+    def train_loop():
+        while True:
+            try:
+                train(
+                    conf=conf,
+                    quantization_config_name=quantize_config_name,
+                )
+                break
+            except torch.cuda.OutOfMemoryError as e:
+                print(f"Caught a RuntimeError: {e}")
+                conf.training.batch_size = conf.training.batch_size // 2
+                torch.cuda.empty_cache()
+
+                if conf.training.batch_size == 0:
+                    print(f"Reached batch size = 0")
+                    break
+                print(f"Retrying with batch size: {conf.training.batch_size}")
+
+    train_loop()
