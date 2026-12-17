@@ -80,11 +80,12 @@ class LibriMix(Dataset):
         n_src=2,
         segment=3,
         return_id=False,
+        return_meta=False,
     ):
         self.csv_dir = csv_dir
         self.task = task
         self.return_id = return_id
-
+        self.return_meta = return_meta
         # Get the csv corresponding to the task
 
         # Example of files name:
@@ -124,6 +125,13 @@ class LibriMix(Dataset):
         else:
             self.seg_len = None
         self.n_src = n_src
+        if self.return_meta:
+            required = {"mixture_ID", "source_1_gender", "source_2_gender"}
+            missing = required - set(self.df.columns)
+            if missing:
+                raise ValueError(f"{self.csv_path} is missing columns: {missing}")
+            if self.df[["source_1_gender", "source_2_gender"]].isna().any().any():
+                raise ValueError(f"{self.csv_path} has rows with unknown gender")
 
     def __len__(self):
         return len(self.df)
@@ -162,6 +170,13 @@ class LibriMix(Dataset):
         sources = np.vstack(sources_list)
         # Convert sources to tensor
         sources = torch.from_numpy(sources)
+        if self.return_meta:
+            meta = {
+                "mixture_id": str(row["mixture_ID"]),
+                "gender_1": row["source_1_gender"],
+                "gender_2": row["source_2_gender"],
+            }
+            return mixture, sources, meta
         if not self.return_id:
             return mixture, sources
         # 5400-34479-0005_4973-24515-0007.wav
@@ -220,9 +235,9 @@ class LibriMix(Dataset):
             "sep_clean",
             "sep_noisy",
         ], "Only clean and noisy separation are supported in MiniLibriMix."
-        assert kwargs.get("sample_rate", 8000) == 8000, (
-            "Only 8kHz sample rate is supported in MiniLibriMix."
-        )
+        assert (
+            kwargs.get("sample_rate", 8000) == 8000
+        ), "Only 8kHz sample rate is supported in MiniLibriMix."
         # Download LibriMix in current directory
         meta_path = cls.mini_download()
         # Create dataset instances
