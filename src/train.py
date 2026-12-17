@@ -97,7 +97,7 @@ def train(conf: Conf, resume_from: None | str = None):
     callbacks.append(checkpoint)
     if conf.training.early_stop:
         callbacks.append(
-            EarlyStopping(monitor="val_loss", mode="min", patience=30, verbose=True)
+            EarlyStopping(monitor="val_loss", mode="min", patience=10, verbose=True)
         )
 
     trainer = pl.Trainer(

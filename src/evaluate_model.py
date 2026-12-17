@@ -45,6 +45,7 @@ from utils.utils import (
     rms_normalize,
 )
 from utils.utils_quantize import validate_quantization_config_names
+import pandas as pd
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 print(f"Using device: {device}")
@@ -128,7 +129,7 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=("Path to save eval metrics values"),
     )
-    
+
     parser.add_argument(
             "--eval_yml",
             type=str,
@@ -136,6 +137,13 @@ def parse_args() -> argparse.Namespace:
             help=("Yaml file name to save eval metrics values"),
         )
 
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=3,
+        help="Number of best / worst mixtures to report per gender pair type (default: %(default)s).",
+    )
+    
     args = parser.parse_args()
 
     if args.quantization_configs is None:
@@ -153,6 +161,128 @@ def parse_args() -> argparse.Namespace:
 def load_conf(path: Path) -> Conf:
     with open(path) as f:
         return Conf(yaml.safe_load(f))
+
+
+# def evaluate(
+#     test_set: DataLoader,
+#     nb_batches_to_evaluate: int | None,
+#     model: nn.Module,
+#     sample_rate: int,
+#     export_batches_index: set[int],
+# ):
+#     if nb_batches_to_evaluate is None:
+#         nb_batches_to_evaluate = len(test_set)
+#     nb_batches_to_evaluate = min(nb_batches_to_evaluate, len(test_set))
+
+#     dataset_size = nb_batches_to_evaluate
+#     print(f"Test set length: {dataset_size} batches")
+
+#     sisdrs, sisnrs, sdrs, stois, maxes = (
+#         torch.zeros(dataset_size),
+#         torch.zeros(dataset_size),
+#         torch.zeros(dataset_size),
+#         torch.zeros(dataset_size),
+#         torch.zeros(dataset_size),
+#     )
+
+#     timings = torch.zeros(dataset_size)
+
+#     audios = {}
+
+#     for i, batch in enumerate(test_set):
+#         input, targets = batch
+#         input = input.to(device)
+#         targets = targets.to(device)
+
+#         print(f"Batch {i} - Input shape: {input.shape}, Targets shape: {targets.shape}")
+#         # Compute estimated targets
+#         with torch.no_grad():
+#             if device == "cuda":
+#                 start = torch.cuda.Event(enable_timing=True)
+#                 end = torch.cuda.Event(enable_timing=True)
+
+#                 start.record()
+
+#             est_targets = model(input)
+
+#             if device == "cuda":
+#                 end.record()
+#                 torch.cuda.synchronize()  # Wait for the events to be recorded
+
+#         print(f"Batch {i} - Estimated targets shape: {est_targets.shape}")
+
+#         if device == "cuda":
+#             timings[i] = start.elapsed_time(end) / input.size(0)  # Time per sample
+
+#         sdr, _ = permutation_invariant_training(
+#             est_targets, targets, signal_distortion_ratio, eval_func="max"
+#         )
+#         sdrs[i] = sdr.mean()
+#         print(f"Batch {i} - SDR: {sdr.mean()}")
+
+#         sisdr, _ = permutation_invariant_training(
+#             est_targets,
+#             targets,
+#             scale_invariant_signal_distortion_ratio,
+#             eval_func="max",
+#         )
+#         sisdrs[i] = sisdr.mean()
+#         print(f"Batch {i} - SI-SDR: {sisdr.mean()}")
+
+#         sisnr, _ = permutation_invariant_training(
+#             est_targets,
+#             targets,
+#             scale_invariant_signal_noise_ratio,
+#             eval_func="max",
+#         )
+#         sisnrs[i] = sisnr.mean()
+#         print(f"Batch {i} - SI-SNR: {sisnr.mean()}")
+
+#         stoi, _ = permutation_invariant_training(
+#             est_targets,
+#             targets,
+#             short_time_objective_intelligibility,
+#             eval_func="max",
+#             fs=sample_rate,
+#         )
+#         stois[i] = stoi.mean()
+#         print(f"Batch {i} - STOI: {stoi.mean()}")
+
+#         maxes[i] = torch.max(est_targets.abs())
+
+#         if i in export_batches_index:
+#             audios[i] = {
+#                 "input": input.cpu(),
+#                 "est_targets": est_targets.cpu(),
+#                 "targets": targets.cpu(),
+#             }
+
+#         if i >= nb_batches_to_evaluate - 1:
+#             break
+
+#     print(f"Average SDR: {sdrs.mean()}")
+#     print(f"Average SI-SDR: {sisdrs.mean()}")
+#     print(f"Average SI-SNR: {sisnrs.mean()}")
+#     print(f"Average STOI: {stois.mean()}")
+#     print(f"Average STOI: {maxes.mean()}")
+#     print(f"Average inference time per sample: {timings.mean()} ms")
+
+#     results = {
+#         "average_sdr": sdrs.mean().item(),
+#         "average_sisdr": sisdrs.mean().item(),
+#         "average_sisnr": sisnrs.mean().item(),
+#         "average_stoi": stois.mean().item(),
+#         "average_max": maxes.mean().item(),
+#         "max_max": maxes.max().item(),
+#         f"average_inference_time_ms_{dataset_size}_batches": timings.mean().item(),
+#     }
+
+#     return results, audios
+
+
+def pair_type_from_genders(g1: str, g2: str) -> str:
+    """Order-independent gender pair: 'FF', 'MM' or 'FM'."""
+    return "".join(sorted((g1, g2)))
 
 
 def evaluate(
@@ -176,42 +306,39 @@ def evaluate(
         torch.zeros(dataset_size),
         torch.zeros(dataset_size),
     )
-
     timings = torch.zeros(dataset_size)
-
     audios = {}
+    per_sample = []  # one record per mixture
 
     for i, batch in enumerate(test_set):
-        input, targets = batch
+        input, targets, meta = batch
         input = input.to(device)
         targets = targets.to(device)
 
         print(f"Batch {i} - Input shape: {input.shape}, Targets shape: {targets.shape}")
-        # Compute estimated targets
         with torch.no_grad():
             if device == "cuda":
                 start = torch.cuda.Event(enable_timing=True)
                 end = torch.cuda.Event(enable_timing=True)
-
                 start.record()
 
             est_targets = model(input)
 
             if device == "cuda":
                 end.record()
-                torch.cuda.synchronize()  # Wait for the events to be recorded
+                torch.cuda.synchronize()
 
         print(f"Batch {i} - Estimated targets shape: {est_targets.shape}")
 
         if device == "cuda":
-            timings[i] = start.elapsed_time(end) / input.size(0)  # Time per sample
+            timings[i] = start.elapsed_time(end) / input.size(0)
 
         sdr, _ = permutation_invariant_training(
             est_targets, targets, signal_distortion_ratio, eval_func="max"
         )
         sdrs[i] = sdr.mean()
-        print(f"Batch {i} - SDR: {sdr.mean()}")
 
+        # sisdr has shape (batch,): one value per mixture (PIT-averaged over sources)
         sisdr, _ = permutation_invariant_training(
             est_targets,
             targets,
@@ -219,16 +346,11 @@ def evaluate(
             eval_func="max",
         )
         sisdrs[i] = sisdr.mean()
-        print(f"Batch {i} - SI-SDR: {sisdr.mean()}")
 
         sisnr, _ = permutation_invariant_training(
-            est_targets,
-            targets,
-            scale_invariant_signal_noise_ratio,
-            eval_func="max",
+            est_targets, targets, scale_invariant_signal_noise_ratio, eval_func="max"
         )
         sisnrs[i] = sisnr.mean()
-        print(f"Batch {i} - SI-SNR: {sisnr.mean()}")
 
         stoi, _ = permutation_invariant_training(
             est_targets,
@@ -238,9 +360,28 @@ def evaluate(
             fs=sample_rate,
         )
         stois[i] = stoi.mean()
-        print(f"Batch {i} - STOI: {stoi.mean()}")
+
+        print(
+            f"Batch {i} - SDR: {sdr.mean():.2f} | SI-SDR: {sisdr.mean():.2f} | "
+            f"SI-SNR: {sisnr.mean():.2f} | STOI: {stoi.mean():.3f}"
+        )
 
         maxes[i] = torch.max(est_targets.abs())
+
+        # Per-sample records for the gender-pair analysis
+        sisdr_cpu = sisdr.detach().cpu()
+        for k in range(sisdr_cpu.shape[0]):
+            per_sample.append(
+                {
+                    "mixture_id": meta["mixture_id"][k],
+                    "gender_1": meta["gender_1"][k],
+                    "gender_2": meta["gender_2"][k],
+                    "pair_type": pair_type_from_genders(
+                        meta["gender_1"][k], meta["gender_2"][k]
+                    ),
+                    "sisdr": sisdr_cpu[k].item(),
+                }
+            )
 
         if i in export_batches_index:
             audios[i] = {
@@ -256,7 +397,7 @@ def evaluate(
     print(f"Average SI-SDR: {sisdrs.mean()}")
     print(f"Average SI-SNR: {sisnrs.mean()}")
     print(f"Average STOI: {stois.mean()}")
-    print(f"Average STOI: {maxes.mean()}")
+    print(f"Average max amplitude: {maxes.mean()}")
     print(f"Average inference time per sample: {timings.mean()} ms")
 
     results = {
@@ -269,7 +410,31 @@ def evaluate(
         f"average_inference_time_ms_{dataset_size}_batches": timings.mean().item(),
     }
 
-    return results, audios
+    return results, audios, per_sample
+
+
+def summarize_by_pair_type(per_sample: list[dict], top_k: int) -> dict:
+    """SI-SDR statistics, best and worst mixtures for FF / MM / FM."""
+    df = pd.DataFrame(per_sample)
+    summary = {}
+    for pair_type, g in df.groupby("pair_type"):
+        g = g.sort_values("sisdr", ascending=False)
+
+        def to_records(sub):
+            return [
+                {"mixture_id": r.mixture_id, "sisdr": float(r.sisdr)}
+                for r in sub.itertuples()
+            ]
+
+        summary[pair_type] = {
+            "count": int(len(g)),
+            "mean_sisdr": float(g["sisdr"].mean()),
+            "median_sisdr": float(g["sisdr"].median()),
+            "std_sisdr": float(g["sisdr"].std()),
+            "best": to_records(g.head(top_k)),
+            "worst": to_records(g.tail(top_k).iloc[::-1]),  # worst first
+        }
+    return summary
 
 
 def export_audios(audios: dict, config_name: str, conf: Conf, path_to_eval: str | Path) -> None:
@@ -345,7 +510,7 @@ def main() -> None:
     print(f"Exporting batches with indices: {sorted(export_batches_index)}")
     eval_path = os.path.join(conf.exp_dir if args.eval_path is None else args.eval_path, "evaluations")
     os.makedirs(eval_path, exist_ok=True)
-    
+
     for conf_path, config_name in zip(args.conf_paths, args.quantization_configs):
         print(f"Evaluating configuration: {config_name} ({conf_path})")
 
@@ -358,10 +523,23 @@ def main() -> None:
                 conf=conf, eval=True, compile=True, config_name=config_name
             )
 
-
         model = model.to(device)
 
-        results, audios = evaluate(
+        # results, audios = evaluate(
+        #     test_set,
+        #     nb_batches,
+        #     model,
+        #     sample_rate=conf.data.sample_rate,
+        #     export_batches_index=export_batches_index,
+        # )
+
+        # export_audios(audios, config_name, conf, eval_path)
+
+        # path = os.path.join(eval_path, os.path.basename(args.eval_yml))
+        # with open(path, "w") as f:
+        #     yaml.dump(results, f)
+
+        results, audios, per_sample = evaluate(
             test_set,
             nb_batches,
             model,
@@ -370,6 +548,24 @@ def main() -> None:
         )
 
         export_audios(audios, config_name, conf, eval_path)
+
+        # Gender-pair analysis
+        by_pair = summarize_by_pair_type(per_sample, args.top_k)
+        results["sisdr_by_pair_type"] = by_pair
+
+        print("\nSI-SDR by gender pair type:")
+        for pair_type, s in by_pair.items():
+            print(
+                f"  {pair_type}: mean={s['mean_sisdr']:.2f} dB "
+                f"(median={s['median_sisdr']:.2f}, std={s['std_sisdr']:.2f}, n={s['count']})"
+            )
+            print(f"    best : {[(b['mixture_id'], round(b['sisdr'], 2)) for b in s['best']]}")
+            print(f"    worst: {[(w['mixture_id'], round(w['sisdr'], 2)) for w in s['worst']]}")
+
+        # Per-mixture scores, handy for later analysis/plots
+        stem = os.path.splitext(os.path.basename(args.eval_path))[0]
+        per_sample_path = os.path.join(eval_path, f"{stem}_per_sample_{config_name}.csv")
+        pd.DataFrame(per_sample).to_csv(per_sample_path, index=False)
 
         path = os.path.join(eval_path, os.path.basename(args.eval_yml))
         with open(path, "w") as f:
