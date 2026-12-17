@@ -59,18 +59,7 @@ def train(conf: Conf, quantization_config_name: str):
         print(f"Setting seed to {conf.training.seed}")
         torch.manual_seed(conf.training.seed)
 
-    if False:
-        pass
-    # elif quantization_config_name == "all_S8S8":
-    #     CHECKPOINT_FILENAME = "epoch=49-step=52900.ckpt"
-    # elif quantization_config_name == "all_S16S16":
-    #     CHECKPOINT_FILENAME = "epoch=24-step=26450.ckpt"
-    # elif quantization_config_name == "encdec_S16S16_tcn_S8S8":
-    #     CHECKPOINT_FILENAME = "epoch=26-step=28566.ckpt"
-    # elif quantization_config_name == "encdec_S16S16_tcn_S4S4":
-    #     CHECKPOINT_FILENAME = "epoch=56-step=60306.ckpt"
-    else:
-        CHECKPOINT_FILENAME = None
+    CHECKPOINT_FILENAME = None
 
     if CHECKPOINT_FILENAME is not None:
         print(f"Using checkpoint: {CHECKPOINT_FILENAME}")
@@ -133,7 +122,7 @@ def train(conf: Conf, quantization_config_name: str):
     print(f"sisdr_ratio, l1_ratio = {sisdr_ratio}, {l1_ratio}")
     pit_sisdr_with_l1 = PIT_SISDR_L1_Loss(sisdr_ratio, l1_ratio)
     module = ConvTasNetLightningModule(
-        model=model,
+        model=quantized_model,
         loss=(
             pit_sisdr_with_l1
             if conf.training.with_l1 is not None and conf.training.with_l1
@@ -152,7 +141,7 @@ def train(conf: Conf, quantization_config_name: str):
     callbacks.append(checkpoint)
     if conf.training.early_stop:
         callbacks.append(
-            EarlyStopping(monitor="val_loss", mode="min", patience=30, verbose=True)
+            EarlyStopping(monitor="val_loss", mode="min", patience=10, verbose=True)
         )
 
     # callbacks.append(MyCallback())
@@ -206,6 +195,11 @@ def train(conf: Conf, quantization_config_name: str):
 
 if __name__ == "__main__":
     from argparse import ArgumentParser, BooleanOptionalAction
+    import sys
+
+    orig_stdout = sys.stdout
+    f = open('log.out', 'w')
+    sys.stdout = f
 
     parser = ArgumentParser()
     parser.add_argument("config", type=str)
@@ -257,3 +251,5 @@ if __name__ == "__main__":
                 print(f"Retrying with batch size: {conf.training.batch_size}")
 
     train_loop()
+    sys.stdout = orig_stdout
+    f.close()

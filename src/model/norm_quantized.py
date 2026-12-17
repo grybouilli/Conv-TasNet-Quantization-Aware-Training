@@ -9,9 +9,9 @@ from hatorch.transforms.config import LayerQuantConfig
 from torch import nn
 
 from model.norm import (
+    ChannelRMSNorm,
     GlobalLayerNorm,
     global_layer_norm,
-    global_layer_norm_using_torch_layer_norm,
 )
 
 
@@ -85,11 +85,7 @@ class QuantGlobalLayerNorm(HatorchQuantizedLayer[GlobalLayerNorm]):
         gamma = self.gamma_weight_quantizer.onnx_export_forward(self.gamma)
         beta = self.beta_weight_quantizer.onnx_export_forward(self.beta)
 
-        # We use global_layer_norm_using_torch_layer_norm to export a LayerNorm node in the ONNX graph, which can be optimized by ONNX Runtime
         output = global_layer_norm(quant_input_qt, self.gamma, self.beta, self.eps)
-        # output = global_layer_norm_using_torch_layer_norm(
-        #     quant_input_qt, gamma, beta, self.channel_size, self.eps
-        # )
 
         return output
 
@@ -363,3 +359,117 @@ class QuantBatchNorm1d(HatorchQuantizedLayer[nn.BatchNorm1d]):
 
         quant_bn.train(layer.training)
         return quant_bn
+
+
+class QuantChannelRMSNorm(HatorchQuantizedLayer[ChannelRMSNorm]):
+    """
+    Quantized version of ChannelRMSNorm.
+
+    Accepts QuantTensor inputs of shape (B, C, L) and returns a QuantTensor.
+    The input activation and the per-channel weight (gamma) are fake-quantized;
+    the RMS normalization itself is computed in full precision.
+
+    Note: the per-channel weight is stored as `weight` here, whereas the
+    non-quantized ChannelRMSNorm stores it as `norm.weight`.
+    """
+
+    layer_non_quantized_class = ChannelRMSNorm
+
+    def __init__(
+        self,
+        channels: int,
+        eps: float | None = 1e-6,
+        activation_quantizer: BaseQuantizer | None = None,
+        weight_quantizer: BaseQuantizer | None = None,
+    ) -> None:
+        super().__init__()
+
+        self.activation_quantizer = (
+            activation_quantizer
+            if activation_quantizer is not None
+            else IdentityQuantizer()
+        )
+        self.weight_quantizer = (
+            weight_quantizer
+            if weight_quantizer is not None
+            else IdentityQuantizer()
+        )
+
+        self.channels = channels
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(channels), requires_grad=True)
+
+    def forward_hatorch(self, x: QuantTensor) -> QuantTensor:
+        # Quantize input activation
+        quant_input_qt = self.activation_quantizer(x.dequantized_value)
+        value = quant_input_qt.dequantized_value  # [B, C, L]
+
+        # Quantize weight (viewed as (1, C, 1) so the per-channel quantizer
+        # created with channels_axis=1, input_dim=3 applies)
+        weight_qt: QuantTensor = self.weight_quantizer(self.weight.view(1, -1, 1))
+        weight = weight_qt.dequantized_value.reshape(-1)
+
+        # [B, C, L] -> [B, L, C] -> norm over C -> back
+        output = F.rms_norm(
+            value.transpose(1, 2), [self.channels], weight, self.eps
+        ).transpose(1, 2)
+
+        return QuantTensor(
+            value=output,
+            scale=torch.ones(1, device=output.device, dtype=output.dtype),
+            zero_point=None,
+            bit_width=quant_input_qt.bit_width,  # Use input bit width for output
+            signed=True,
+        )
+
+    def forward_onnx(self, x: torch.Tensor) -> torch.Tensor:
+        quant_input = self.activation_quantizer.onnx_export_forward(x)
+        weight = self.weight_quantizer.onnx_export_forward(
+            self.weight.view(1, -1, 1)
+        ).reshape(-1)
+
+        # [B, C, L] -> [B, L, C] -> norm over C -> back
+        return F.rms_norm(
+            quant_input.transpose(1, 2), [self.channels], weight, self.eps
+        ).transpose(1, 2)
+
+    @classmethod
+    def from_non_quantized_layer(
+        cls,
+        layer: ChannelRMSNorm,
+        layer_config: LayerQuantConfig,
+    ) -> Self:
+        """
+        Create a QuantChannelRMSNorm from an existing ChannelRMSNorm layer.
+
+        Copies the per-channel weight and configuration from the original layer.
+
+        Args:
+            layer: Original ChannelRMSNorm layer
+            layer_config: Quantization config (activation / weight quantizers)
+
+        Returns:
+            QuantChannelRMSNorm layer with copied parameters
+        """
+        activation_quantizer = None
+        if layer_config.activation_quantizer is not None:
+            activation_quantizer = layer_config.activation_quantizer.create_quantizer()
+
+        weight_quantizer = None
+        if layer_config.weight_quantizer is not None:
+            weight_quantizer = layer_config.weight_quantizer.create_quantizer(
+                layer.norm.weight.shape[0], channels_axis=1, input_dim=3
+            )
+
+        quant_rmsnorm = cls(
+            channels=layer.norm.weight.shape[0],
+            eps=layer.norm.eps,
+            activation_quantizer=activation_quantizer,
+            weight_quantizer=weight_quantizer,
+        )
+
+        # Copy weights
+        with torch.no_grad():
+            quant_rmsnorm.weight.copy_(layer.norm.weight)
+
+        return quant_rmsnorm
