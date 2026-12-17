@@ -28,7 +28,7 @@ model = load_trained_model(
 )
 model.eval()
 if args.offline_pth is not None:
-    torch.save(model, args.offline_pth)
+    torch.save(model.state_dict(), args.offline_pth)
 
 x_ns = torch.zeros(1, conf.data.segment * conf.data.sample_rate)
 torch.onnx.export(
