@@ -24,7 +24,7 @@ class ConvTasNetLightningModule(pl.LightningModule):
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         return self.model(inputs)
 
-    def _pass_to_model(self, inputs, targets ):
+    def _pass_to_model(self, inputs, targets):
         return self(inputs)
 
     def common_step(self, batch, batch_idx):
@@ -36,17 +36,11 @@ class ConvTasNetLightningModule(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         loss = self.common_step(batch, batch_idx)
         self.log("loss", loss, logger=True)
-
-        # self.log(
-        #     "encoder_scale",
-        #     self.model.module.encoder.conv1d.activation_quantizer.scale,
-        #     logger=True,
-        # )
         return loss
 
     def test_step(self, batch, batch_idx):
         loss = self.common_step(batch, batch_idx)
-        self.log("test_loss", loss, on_epoch=True, prog_bar=True)
+        self.log("test_loss", loss, on_epoch=True, prog_bar=True, sync_dist=True)
 
     def validation_step(self, batch, batch_idx):
         # loss = self.common_step(batch, batch_idx)
@@ -54,18 +48,17 @@ class ConvTasNetLightningModule(pl.LightningModule):
         est_targets = self._pass_to_model(inputs, targets)
         loss = self.loss(est_targets, targets)
 
-        self.log("val_loss", loss, on_epoch=True, prog_bar=True)
-        self.log("memory_allocated (MB)", torch.cuda.memory_allocated() / 1024**2)
+        self.log("val_loss", loss, on_epoch=True, prog_bar=True, sync_dist=True)
+        self.log(
+            "memory_allocated (MB)",
+            torch.cuda.memory_allocated() / 1024**2,
+            sync_dist=True,
+        )
 
         if hasattr(self.loss, "_terms") and callable(self.loss._terms):
-            sisdr, l1  = self.loss._terms(est_targets, targets)
-            self.log("val_sisdr", sisdr, on_epoch=True, prog_bar=True)
-            self.log("val_l1", l1, on_epoch=True, prog_bar=True)
-
-    # print(f"Validation step {batch_idx} - loss: {loss.item():.4f}, memory allocated: {torch.cuda.memory_allocated() / 1024**2:.2f} MB")
-    # print(print(torch.cuda.memory_summary(device=None, abbreviated=False)))
-    # for name, param in self.model.get_loggable_weights():
-    #     self.logger.experiment.add_histogram(name, param, global_step=self.current_epoch)
+            sisdr, l1 = self.loss._terms(est_targets, targets)
+            self.log("val_sisdr", sisdr, on_epoch=True, prog_bar=True, sync_dist=True)
+            self.log("val_l1", l1, on_epoch=True, prog_bar=True, sync_dist=True)
 
     def configure_model(self):
         self.model = torch.compile(self.model)
@@ -80,3 +73,4 @@ class ConvTasNetLightningModule(pl.LightningModule):
             }
 
         return self.optimizer
+    

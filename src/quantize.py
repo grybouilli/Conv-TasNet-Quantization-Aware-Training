@@ -30,7 +30,7 @@ from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint
 from torch.optim import Adam
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchmetrics.audio import PermutationInvariantTraining
-
+from numpy import sqrt
 from utils.conf import Conf
 from utils.lightning_module import ConvTasNetLightningModule
 from utils.utils import (
@@ -105,7 +105,7 @@ def train(conf: Conf, quantization_config_name: str, trained_model=None):
     optimizer = Adam(
         quantized_model.parameters(),
         # TODO: parametrize
-        lr=conf.optim.lr,
+        lr=conf.optim.lr * sqrt(torch.cuda.device_count()),
         weight_decay=conf.optim.weight_decay,
     )
 
@@ -113,7 +113,7 @@ def train(conf: Conf, quantization_config_name: str, trained_model=None):
     scheduler = None
     if conf.training.half_lr:
         # TODO: patience=5 in asteroid
-        scheduler = ReduceLROnPlateau(optimizer=optimizer, factor=0.5, patience=3)
+        scheduler = ReduceLROnPlateau(optimizer=optimizer, factor=0.1, patience=3)
 
     pit_scale_invariant_signal_distortion_ratio = PermutationInvariantTraining(
         neg_sisdr, eval_func="min"
