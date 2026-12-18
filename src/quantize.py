@@ -53,7 +53,7 @@ CHECKPOINT_FILENAME: str | None = None
 # CHECKPOINT_FILENAME = "epoch=2-step=3174.ckpt"
 
 
-def train(conf: Conf, quantization_config_name: str):
+def train(conf: Conf, quantization_config_name: str, trained_model=None):
 
     if conf.training.seed:
         print(f"Setting seed to {conf.training.seed}")
@@ -66,7 +66,7 @@ def train(conf: Conf, quantization_config_name: str):
 
     # Note: we should not compile the model prior to quantization
     # pytorch lightning will compile the model
-    model = load_trained_model(conf=conf, eval=False, compile=False)
+    model = load_trained_model(conf=conf, eval=False, compile=False,trained_model=trained_model)
 
     # The quantized model will be saved in a new directory: ConvTasNet_<quantization_config_name>/
     exp_dir = conf.exp_dir
@@ -204,6 +204,7 @@ if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("config", type=str)
     parser.add_argument("quantize", type=str)
+    parser.add_argument("--trained_model", type=str, default=None)
     parser.add_argument("--config_dir", type=str, default=".")
     parser.add_argument("--resume_from", type=str, default=None)
     parser.add_argument("--with_l1", action=BooleanOptionalAction, default=False)
@@ -238,6 +239,7 @@ if __name__ == "__main__":
                 train(
                     conf=conf,
                     quantization_config_name=quantize_config_name,
+                    trained_model=args.trained_model
                 )
                 break
             except torch.cuda.OutOfMemoryError as e:
