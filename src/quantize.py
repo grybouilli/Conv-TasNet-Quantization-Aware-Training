@@ -66,7 +66,9 @@ def train(conf: Conf, quantization_config_name: str, trained_model=None):
 
     # Note: we should not compile the model prior to quantization
     # pytorch lightning will compile the model
-    model = load_trained_model(conf=conf, eval=False, compile=False,trained_model=trained_model)
+    model = load_trained_model(
+        conf=conf, eval=False, compile=False, trained_model=trained_model
+    )
 
     # The quantized model will be saved in a new directory: ConvTasNet_<quantization_config_name>/
     exp_dir = conf.exp_dir
@@ -113,7 +115,7 @@ def train(conf: Conf, quantization_config_name: str, trained_model=None):
     scheduler = None
     if conf.training.half_lr:
         # TODO: patience=5 in asteroid
-        scheduler = ReduceLROnPlateau(optimizer=optimizer, factor=0.5, patience=3)
+        scheduler = ReduceLROnPlateau(optimizer=optimizer, factor=0.1, patience=3)
 
     pit_scale_invariant_signal_distortion_ratio = PermutationInvariantTraining(
         neg_sisdr, eval_func="min"
@@ -198,7 +200,7 @@ if __name__ == "__main__":
     import sys
 
     orig_stdout = sys.stdout
-    f = open('log.out', 'w')
+    f = open("log.out", "w")
     sys.stdout = f
 
     parser = ArgumentParser()
@@ -239,7 +241,7 @@ if __name__ == "__main__":
                 train(
                     conf=conf,
                     quantization_config_name=quantize_config_name,
-                    trained_model=args.trained_model
+                    trained_model=args.trained_model,
                 )
                 break
             except torch.cuda.OutOfMemoryError as e:

@@ -13,7 +13,7 @@ from hatorch.transforms.config import (
 from model.norm_quantized import (
     QuantGlobalLayerNorm,
     QuantBatchNorm1d,
-    # QuantChannelRMSNorm,
+    QuantChannelRMSNorm,
 )
 
 def generate_layers_recursively(
@@ -307,7 +307,7 @@ def quantize_model(
         replace_quantizable_operators_using_tracing=False,
         additional_hatorch_quantized_layers_class=[
             QuantBatchNorm1d,
-            # QuantChannelRMSNorm,
+            QuantChannelRMSNorm,
         ],
     )
     return quantized_model
